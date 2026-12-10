@@ -39,7 +39,7 @@ describe('the maxWidth option', () => {
   });
 
   it('draws these types narrower than they are by default', () => {
-    for (const name of ['sankey', 'treemap', 'gantt', 'wardley', 'quadrant']) {
+    for (const name of ['sankey', 'treemap', 'gantt', 'wardley', 'quadrant', 'cynefin']) {
       const narrower = examples(name).filter((source) => render(source, { ...options, maxWidth: PHONE }).width < render(source, options).width);
       expect(narrower.length, name).toBeGreaterThan(examples(name).length / 2);
     }
