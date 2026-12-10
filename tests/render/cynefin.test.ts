@@ -149,6 +149,121 @@ describe('cynefin rendering', () => {
         }
       }
     }
+
+    const bezierBounds = (p0: number, p1: number, p2: number): [number, number] => {
+      let lo = Math.min(p0, p2);
+      let hi = Math.max(p0, p2);
+      const denom = p0 - 2 * p1 + p2;
+      if (Math.abs(denom) > 1e-9) {
+        const t = (p0 - p1) / denom;
+        if (t > 0 && t < 1) {
+          const v = (1 - t) ** 2 * p0 + 2 * (1 - t) * t * p1 + t * t * p2;
+          lo = Math.min(lo, v);
+          hi = Math.max(hi, v);
+        }
+      }
+      return [lo, hi];
+    };
+    const parseEdges = (svg: string) =>
+      [...svg.matchAll(/<g class="pele-edge" data-id="([^"]+)"><path d="M([\d.-]+),([\d.-]+)Q([\d.-]+),([\d.-]+) ([\d.-]+),([\d.-]+)"/g)].map((m) => ({
+        id: m[1],
+        sx: Number(m[2]),
+        sy: Number(m[3]),
+        qx: Number(m[4]),
+        qy: Number(m[5]),
+        ex: Number(m[6]),
+        ey: Number(m[7]),
+      }));
+
+    // Transition shafts stay strictly forward even at very narrow widths.
+    const directed = `${withTransitions}  clear --> chaotic\n`;
+    for (const maxWidth of [176, 200, 240, 320, 360]) {
+      const narrow = render(directed, { ...options, maxWidth });
+      const edges = parseEdges(narrow.svg);
+      const forwardEdge = edges.find((e) => e.id === 'complex-complicated')!;
+      const reverseEdge = edges.find((e) => e.id === 'clear-chaotic')!;
+      expect(forwardEdge.ex, `complex-complicated @ ${maxWidth}`).toBeGreaterThan(forwardEdge.sx);
+      expect(reverseEdge.ex, `clear-chaotic @ ${maxWidth}`).toBeLessThan(reverseEdge.sx);
+    }
+
+    // Repeated horizontal, vertical, and diagonal Bezier curves stay inside [0, width] x [0, height].
+    const repeated =
+      BASIC +
+      '  complex --> complicated\n'.repeat(5) +
+      '  complex --> chaotic\n'.repeat(5) +
+      '  complex --> clear\n'.repeat(5);
+    for (const padding of [0, 8]) {
+      for (const maxWidth of [200, 320, 360]) {
+        const narrow = render(repeated, { ...options, maxWidth, padding });
+        expect(narrow.width, `repeated pad=${padding} mw=${maxWidth}`).toBeLessThanOrEqual(maxWidth);
+        for (const e of parseEdges(narrow.svg)) {
+          const [minX, maxX] = bezierBounds(e.sx, e.qx, e.ex);
+          const [minY, maxY] = bezierBounds(e.sy, e.qy, e.ey);
+          expect(minX, `${e.id} minX`).toBeGreaterThanOrEqual(0);
+          expect(maxX, `${e.id} maxX`).toBeLessThanOrEqual(narrow.width);
+          expect(minY, `${e.id} minY`).toBeGreaterThanOrEqual(0);
+          expect(maxY, `${e.id} maxY`).toBeLessThanOrEqual(narrow.height);
+        }
+      }
+    }
+
+    // Diagonal transitions stay outside the confusion ellipse even with four confusion items.
+    const tallConfusion =
+      'cynefin-beta\n  complex\n    "A"\n  complicated\n  clear\n  chaotic\n  confusion\n' +
+      '    "Item one with a longer description"\n    "Item two with another description"\n' +
+      '    "Item three with more text"\n    "Item four overflow"\n' +
+      '  complex --> clear : "Diag"\n  complicated --> chaotic\n';
+    for (const maxWidth of [200, 240, 320]) {
+      const narrow = render(tallConfusion, { ...options, maxWidth });
+      expect(narrow.width).toBeLessThanOrEqual(maxWidth);
+      const ellipse = narrow.svg.match(/data-id="confusion" d="M([\d.-]+),([\d.-]+)A([\d.-]+),([\d.-]+)/)!;
+      const rx = Number(ellipse[3]);
+      const ry = Number(ellipse[4]);
+      const cx = Number(ellipse[1]) + rx;
+      const cy = Number(ellipse[2]);
+      for (const e of parseEdges(narrow.svg)) {
+        const [minX, maxX] = bezierBounds(e.sx, e.qx, e.ex);
+        const [minY, maxY] = bezierBounds(e.sy, e.qy, e.ey);
+        expect(minX).toBeGreaterThanOrEqual(0);
+        expect(maxX).toBeLessThanOrEqual(narrow.width);
+        expect(minY).toBeGreaterThanOrEqual(0);
+        expect(maxY).toBeLessThanOrEqual(narrow.height);
+        for (let k = 0; k <= 100; k++) {
+          const t = k / 100;
+          const u = 1 - t;
+          const x = u * u * e.sx + 2 * u * t * e.qx + t * t * e.ex;
+          const y = u * u * e.sy + 2 * u * t * e.qy + t * t * e.ey;
+          expect(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2, `${e.id} @ ${maxWidth} t=${t}`).toBeGreaterThanOrEqual(1);
+        }
+      }
+    }
+
+    // Long titles stay centered inside [0, width] when config.cynefin.width < maxWidth.
+    for (const titleText of [
+      'A moderately long Cynefin title here',
+      'A very long Cynefin framework title that wraps well past four hundred pixels wide',
+    ]) {
+      const titled = `---\nconfig:\n  cynefin:\n    width: 200\n    showDomainDescriptions: false\n---\ncynefin-beta\n  title ${titleText}\n  complex\n  complicated\n  clear\n  chaotic\n`;
+      const drawn = render(titled, { ...options, maxWidth: 400 });
+      expect(drawn.width).toBeLessThanOrEqual(400);
+      const titleSvg = drawn.svg.match(/<text class="pele-title"[\s\S]*?<\/text>/)![0];
+      const xs = [...titleSvg.matchAll(/\bx="([\d.-]+)"/g)].map((m) => Number(m[1]));
+      expect(xs.length).toBeGreaterThan(0);
+      for (const x of xs) expect(Math.abs(x - drawn.width / 2)).toBeLessThanOrEqual(1);
+      const lines = [...titleSvg.matchAll(/>([^<]+)</g)].map((m) => m[1]);
+      for (const line of lines) {
+        const half = metricsMeasurer.width(line, 16, 1) / 2;
+        expect(xs[0] - half).toBeGreaterThanOrEqual(0);
+        expect(xs[0] + half).toBeLessThanOrEqual(drawn.width);
+      }
+    }
+
+    // Narrow configured widths (100..103) do not overshoot maxWidth due to badge floor width.
+    for (let configW = 100; configW <= 103; configW++) {
+      const maxWidth = configW + 16;
+      const smallConfig = `---\nconfig:\n  cynefin:\n    width: ${configW}\n---\n${BASIC}`;
+      expect(render(smallConfig, { ...options, maxWidth }).width, `configW=${configW}`).toBeLessThanOrEqual(maxWidth);
+    }
   });
 
   it('rejects what Mermaid rejects', () => {
