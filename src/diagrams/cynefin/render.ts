@@ -6,6 +6,7 @@ import { ROUNDED, seriesColor } from '../../svg/theme.js';
 import { layoutLabel, type Label } from '../../text/label.js';
 import { Style, defaultMeasurer } from '../../text/measurer.js';
 import type { RenderOptions, Rendered } from '../../types.js';
+import { breakLabel } from '../common/literal-label.js';
 import { FOLD, HORIZON, backward, cliff, curvePath, ellipsePath, forward, resolveSeed, wave } from './boundaries.js';
 import type { CynefinModel, DomainName } from './model.js';
 
@@ -35,6 +36,8 @@ const ITEM_GAP = 6;
 const HEAD_GAP = 10;
 const MARGIN = 20;
 const CLEARANCE = 10;
+const MIN_WIDTH = 160;
+const MIN_FONT = 8;
 
 interface Badge {
   text: string;
@@ -61,6 +64,16 @@ function setting(config: Config, key: string, fallback: number, min: number, max
 }
 
 export function renderCynefin(model: CynefinModel, config: Config, options: RenderOptions): Rendered {
+  const natural = draw(model, config, options);
+  const available = options.maxWidth;
+  if (available === undefined || !(available > 0) || !Number.isFinite(available) || natural.width <= available) {
+    return natural;
+  }
+  const narrow = draw(model, config, options, available);
+  return narrow.width < natural.width ? narrow : natural;
+}
+
+function draw(model: CynefinModel, config: Config, options: RenderOptions, maxWidth?: number): Rendered {
   const size = options.fontSize ?? 16;
   const small = Math.round(size * 0.8125);
   const itemSize = Math.round(size * 0.875);
@@ -70,25 +83,57 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
   const showDescriptions = (config.cynefin as Config | undefined)?.showDomainDescriptions !== false;
   const amplitude = setting(config, 'boundaryAmplitude', 8, 0, 50);
   const seed = resolveSeed(setting(config, 'seed', 0, -1e15, 1e15), options.idPrefix ?? 'pele');
-  const itemLine = Math.round(itemSize * 1.5);
 
-  const badge = (text: string, overflow: boolean): Badge => {
-    const label = layoutLabel(text, false, measurer, itemSize, ITEM_MAX_WIDTH);
-    return { text, label, w: label.width + 2 * ITEM_PAD_X, h: Math.max(label.height, itemLine) + 2 * ITEM_PAD_Y, overflow };
+  const configW = setting(config, 'width', 640, 100, 10000);
+  const narrow = maxWidth !== undefined;
+  const budgetW = narrow ? Math.max(Math.min(MIN_WIDTH, configW), Math.floor(maxWidth) - 2 * pad) : Infinity;
+  const quadBudget = budgetW / 2;
+  const margin = narrow ? Math.min(MARGIN, Math.max(8, Math.round(quadBudget * 0.08))) : MARGIN;
+  const contentRoom = narrow ? Math.max(24, quadBudget - 2 * margin) : 4000;
+  // Confusion sits inside an ellipse of semi-axis 0.71 * w + 8, which must fit inside one quadrant half.
+  const confusionRoom = narrow ? Math.max(24, Math.floor((quadBudget - margin - 8) / 0.71)) : 4000;
+
+  const minFont = Math.min(MIN_FONT, size);
+  let headSize = size;
+  if (narrow) {
+    const widest = (s: number): number => {
+      let max = 0;
+      for (const [name] of QUADRANTS) max = Math.max(max, measurer.width(META.get(name)![0], s, Style.Bold));
+      return max;
+    };
+    const w = widest(headSize);
+    if (w > contentRoom) {
+      headSize = Math.max(minFont, Math.floor((size * contentRoom) / w));
+      while (headSize > minFont && widest(headSize) > contentRoom) headSize--;
+    }
+  }
+  const subSize = headSize === size ? small : Math.max(Math.min(MIN_FONT, small), Math.round(headSize * 0.8125));
+  const badgeSize = headSize === size ? itemSize : Math.max(Math.min(MIN_FONT, itemSize), Math.round(headSize * 0.875));
+  const badgePadX = narrow ? Math.min(ITEM_PAD_X, Math.max(6, Math.round(contentRoom * 0.08))) : ITEM_PAD_X;
+  const itemLine = Math.round(badgeSize * 1.5);
+  const fit = (label: Label, room: number): Label => (narrow ? breakLabel(label, measurer, room) : label);
+
+  const badge = (text: string, overflow: boolean, room: number): Badge => {
+    const max = narrow ? Math.min(ITEM_MAX_WIDTH, Math.max(24, room - 2 * badgePadX)) : ITEM_MAX_WIDTH;
+    const label = fit(layoutLabel(text, false, measurer, badgeSize, max), max);
+    return { text, label, w: label.width + 2 * badgePadX, h: Math.max(label.height, itemLine) + 2 * ITEM_PAD_Y, overflow };
   };
 
   const block = (name: DomainName): Block => {
     const meta = META.get(name)!;
-    const title = layoutLabel(meta[0], false, measurer, size, 4000, Style.Bold);
+    const room = name === 'confusion' ? confusionRoom : contentRoom;
+    const title = fit(layoutLabel(meta[0], false, measurer, headSize, room, Style.Bold), room);
     const subtitles: Label[] = [];
     if (showDescriptions) {
-      for (const text of [meta[1], meta[2]]) if (text) subtitles.push(layoutLabel(text, false, measurer, small, 4000, Style.Italic));
+      for (const text of [meta[1], meta[2]]) {
+        if (text) subtitles.push(fit(layoutLabel(text, false, measurer, subSize, room, Style.Italic), room));
+      }
     }
     const items = model.domains.get(name)?.items ?? [];
     const shown = name === 'confusion' && items.length > MAX_CONFUSION_ITEMS ? MAX_CONFUSION_ITEMS : items.length;
     const badges: Badge[] = [];
-    for (let i = 0; i < shown; i++) badges.push(badge(items[i].label, false));
-    if (shown < items.length) badges.push(badge(`+${items.length - shown} more`, true));
+    for (let i = 0; i < shown; i++) badges.push(badge(items[i].label, false, room));
+    if (shown < items.length) badges.push(badge(`+${items.length - shown} more`, true, room));
     let w = title.width;
     let h = title.height;
     for (const s of subtitles) {
@@ -105,14 +150,20 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
 
   const quadrants = QUADRANTS.map(([name]) => block(name));
   const confusion = block('confusion');
-  const rx = Math.max(88, confusion.w * 0.71 + 8);
-  const ry = Math.max(64, confusion.h * 0.71 + 6);
+  const minRx = narrow ? Math.min(88, Math.max(24, quadBudget - margin)) : 88;
+  const minRy = narrow ? Math.min(64, Math.round((minRx * 64) / 88)) : 64;
+  const rx = Math.max(minRx, confusion.w * 0.71 + 8);
+  const ry = Math.max(minRy, confusion.h * 0.71 + 6);
 
-  let quadW = setting(config, 'width', 640, 100, 10000) / 2;
+  let quadW = (narrow ? Math.min(configW, budgetW) : configW) / 2;
   let quadH = setting(config, 'height', 440, 100, 10000) / 2;
+  if (narrow) {
+    quadW = Math.max(quadW, rx + margin);
+    quadH = Math.max(quadH, ry + margin);
+  }
   for (const b of quadrants) {
-    quadW = Math.max(quadW, b.w + 2 * MARGIN);
-    quadH = Math.max(quadH, b.h + 2 * MARGIN);
+    quadW = Math.max(quadW, b.w + 2 * margin);
+    quadH = Math.max(quadH, b.h + 2 * margin);
   }
   // A block sits in the middle of its quadrant, so its inner corner must stay clear of the ellipse.
   for (const b of quadrants) {
@@ -121,11 +172,11 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
     if ((dx / (rx + CLEARANCE)) ** 2 + (dy / (ry + CLEARANCE)) ** 2 >= 1) continue;
     const wider = b.w + 2 * (rx + CLEARANCE);
     const taller = b.h + 2 * (ry + CLEARANCE);
-    if (wider * quadH <= quadW * taller) quadW = Math.max(quadW, wider);
+    if ((!narrow || wider <= quadBudget) && wider * quadH <= quadW * taller) quadW = Math.max(quadW, wider);
     else quadH = Math.max(quadH, taller);
   }
 
-  const title = layoutLabel(model.title, false, measurer, size, 4000, Style.Bold);
+  const title = fit(layoutLabel(model.title, false, measurer, size, narrow ? budgetW : 4000, Style.Bold), budgetW);
   const titleHeight = title.height > 0 ? title.height + 12 : 0;
   const width = 2 * quadW;
   const height = 2 * quadH;
@@ -136,9 +187,10 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
   const right = x0 + width;
   const bottom = y0 + height;
 
-  const fold = wave(y0, cy, cx, seed, amplitude, { ...FOLD, segments: 4, pinEnd: true });
-  const west = wave(x0, cx, cy, seed + 100, amplitude, { ...HORIZON, segments: 4, pinEnd: true });
-  const east = wave(cx, right, cy, seed + 200, amplitude, { ...HORIZON, segments: 4, pinStart: true });
+  const waveAmp = narrow ? Math.min(amplitude, Math.max(2, Math.round((amplitude * width) / 640))) : amplitude;
+  const fold = wave(y0, cy, cx, seed, waveAmp, { ...FOLD, segments: 4, pinEnd: true });
+  const west = wave(x0, cx, cy, seed + 100, waveAmp, { ...HORIZON, segments: 4, pinEnd: true });
+  const east = wave(cx, right, cy, seed + 200, waveAmp, { ...HORIZON, segments: 4, pinStart: true });
   const drop = cliff(cx, cy, bottom, width * 0.03);
   const at = (curve: number[], end: boolean): string =>
     end ? `${num(curve[curve.length - 2])},${num(curve[curve.length - 1])}` : `${num(curve[0])},${num(curve[1])}`;
@@ -165,12 +217,13 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
       CONFUSION_COLOR
     )}" fill-opacity="0.18" stroke="var(--_b)" stroke-dasharray="4 2"/>`;
 
+  const headFont = headSize === size ? '' : ` font-size="${headSize}"`;
   const drawBlock = (b: Block): string => {
     let y = b.cy - b.h / 2;
-    let out = labelSvg(b.title, b.cx, y + b.title.height / 2, ' class="pele-label" font-weight="var(--_hw)"');
+    let out = labelSvg(b.title, b.cx, y + b.title.height / 2, ` class="pele-label"${headFont} font-weight="var(--_hw)"`);
     y += b.title.height;
     for (const s of b.subtitles) {
-      out += labelSvg(s, b.cx, y + s.height / 2, ` class="pele-cynefin-subtitle" font-size="${small}" font-style="italic" fill="var(--_m)"`);
+      out += labelSvg(s, b.cx, y + s.height / 2, ` class="pele-cynefin-subtitle" font-size="${subSize}" font-style="italic" fill="var(--_m)"`);
       y += s.height;
     }
     y += HEAD_GAP - ITEM_GAP;
@@ -181,7 +234,7 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
         `<rect x="${num(b.cx - item.w / 2)}" y="${num(y)}" width="${num(item.w)}" height="${num(
           item.h
         )}" fill="var(--_bg)" stroke="var(--_b)"${item.overflow ? ' stroke-dasharray="3 2"' : ''}${ROUNDED}/>` +
-        labelSvg(item.label, b.cx, y + item.h / 2, ` class="pele-label" font-size="${itemSize}"${item.overflow ? ' fill="var(--_m)"' : ''}`, icons) +
+        labelSvg(item.label, b.cx, y + item.h / 2, ` class="pele-label" font-size="${badgeSize}"${item.overflow ? ' fill="var(--_m)"' : ''}`, icons) +
         '</g>';
       y += item.h;
     }
@@ -228,7 +281,12 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
     const ny = (dx / len) * outward;
     // A diagonal runs through the middle, so it bows far enough to pass the ellipse.
     const diagonal = from !== confusion && to !== confusion && Math.abs(dx) > 1 && Math.abs(dy) > 1;
-    const bow = (diagonal ? 2 * (Math.hypot(rx * nx, ry * ny) + 16) : len * 0.15) + repeat * 56;
+    const diagClear = narrow ? Math.min(16, Math.max(4, quadW - rx - 4)) : 16;
+    let bow = (diagonal ? 2 * (Math.hypot(rx * nx, ry * ny) + diagClear) : len * 0.15) + repeat * 56;
+    if (narrow && Math.abs(nx) > 1e-6) {
+      const limit = nx > 0 ? right - 4 - mx : mx - (x0 + 4);
+      bow = Math.min(bow, Math.max(0, (2 * limit) / Math.abs(nx)));
+    }
     const px = mx + nx * bow;
     const py = my + ny * bow;
     const point = (t: number): [number, number] => {
@@ -265,12 +323,15 @@ export function renderCynefin(model: CynefinModel, config: Config, options: Rend
 
     let text = '';
     if (transition.label) {
-      const label = layoutLabel(transition.label, false, measurer, small, ITEM_MAX_WIDTH);
+      const edgeMax = narrow ? Math.min(ITEM_MAX_WIDTH, Math.max(40, width - 8)) : ITEM_MAX_WIDTH;
+      const label = fit(layoutLabel(transition.label, false, measurer, subSize, edgeMax), edgeMax);
       const [lx, ly] = point((t0 + t1) / 2);
       const away = (Math.abs(nx) * label.width) / 2 + (Math.abs(ny) * label.height) / 2 + 6;
       const half = label.width / 2 + 4;
       const tx = Math.min(Math.max(lx + nx * away, x0 + half), Math.max(right - half, x0 + half));
-      text = labelSvg(label, tx, ly + ny * away, ` class="pele-edge-label" font-size="${small}"`, icons);
+      const halfH = label.height / 2 + 4;
+      const ty = narrow ? Math.min(Math.max(ly + ny * away, y0 + halfH), Math.max(bottom - halfH, y0 + halfH)) : ly + ny * away;
+      text = labelSvg(label, tx, ty, ` class="pele-edge-label" font-size="${subSize}"`, icons);
     }
     edges +=
       `<g class="pele-edge" data-id="${transition.from}-${transition.to}">` +
