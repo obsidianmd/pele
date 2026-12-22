@@ -669,3 +669,65 @@ describe('sequence rendering', () => {
     expect(() => render('sequenceDiagram\n  loop x\n  A->>B: y', options)).toThrow(PeleError);
   });
 });
+
+describe('sequence typography', () => {
+  const sequence = `sequenceDiagram
+    autonumber
+    actor A as Reader
+    participant B as Editor
+    A->>B: Open document
+    alt Available
+      B-->>A: Show document
+    else Unavailable
+      Note over A,B: Load again
+    end`;
+
+  it('renders participants, messages, notes, branch markers, and badges at the configured size', () => {
+    const config = {
+      fontFamily: 'Inter, sans-serif',
+      fontSize: 12,
+      sequence: { actorFontSize: 12, messageFontSize: 12, noteFontSize: 12, messageFontWeight: 400, useMaxWidth: false },
+    };
+    const source = `%%{init: ${JSON.stringify(config)}}%%\n${sequence}`;
+    const svg = svgOf(source, { fontFamily: 'system-ui, sans-serif' });
+
+    expect(svg).toContain('font-family="Inter, sans-serif"');
+    expect(svg).toContain('font:12px sans-serif');
+    expect(svg).toContain('class="pele-edge-labels" font-size="12"');
+    expect(svg).toContain('class="pele-notes" font-size="12"');
+    expect(svg).toMatch(/class="pele-frame-kind"[^>]+font-size="12" font-weight="400"/);
+    expect(svg).toMatch(/class="pele-sequence-number">[^]*?<text[^>]+font-size="12"/);
+    expect(svg).not.toContain('max-width:100%');
+    expect(new Set([...svg.matchAll(/font-size="([^"]+)"/g)].map(([, size]) => size))).toEqual(new Set(['12']));
+  });
+
+  it('measures larger branch markers and badges at their configured size', () => {
+    const measurements: { text: string; size: number; style: number }[] = [];
+    const svg = svgOf(sequence, {
+      config: { sequence: { actorFontSize: 18, messageFontSize: 22, noteFontSize: 24, messageFontWeight: 'normal' } },
+      measurer: {
+        width(text: string, size: number, style: number) {
+          measurements.push({ text, size, style });
+          return metricsMeasurer.width(text, size, style);
+        },
+      },
+    });
+
+    expect(measurements).toContainEqual({ text: 'alt', size: 22, style: 0 });
+    expect(measurements).toContainEqual({ text: '1', size: 22, style: 0 });
+    expect(svg).toMatch(/class="pele-node pele-actor[^"]*"[^>]+font-size="18"/);
+    expect(svg).toContain('class="pele-edge-labels" font-size="22"');
+    expect(svg).toContain('class="pele-notes" font-size="24"');
+  });
+
+  it('preserves the default label hierarchy and ignores invalid configuration', () => {
+    const svg = svgOf(sequence);
+    expect(svg).toContain('font:16px sans-serif');
+    expect(svg).toContain('class="pele-edge-labels" font-size="14"');
+    expect(svg).toContain('class="pele-notes" font-size="14"');
+    expect(svg).toMatch(/class="pele-frame-kind"[^>]+font-size="12"/);
+    expect(svgOf(sequence, {
+      config: { fontSize: -5, fontFamily: ['Inter'], sequence: { actorFontSize: 0, messageFontSize: 1000, noteFontSize: 'large' } },
+    })).toBe(svg);
+  });
+});

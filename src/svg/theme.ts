@@ -32,8 +32,12 @@ export const CRITICAL = 'var(--pele-critical,#e45756)';
 const FAMILY = String.raw`(?:"[^"'\\\n<>{}();:@]*"|'[^"'\\\n<>{}();:@]*'|[\p{L}\p{N}_-][\p{L}\p{N}_ .-]*)`;
 const RE_FAMILIES = new RegExp(String.raw`^\s*${FAMILY}(?:\s*,\s*${FAMILY})*\s*$`, 'u');
 
+export function validFontFamily(value: unknown): string | undefined {
+  return typeof value === 'string' && RE_FAMILIES.test(value) ? value : undefined;
+}
+
 function families(list: string | undefined, generic: string): string {
-  return list && RE_FAMILIES.test(list) ? list : generic;
+  return validFontFamily(list) ?? generic;
 }
 
 // The fonts the labels were measured in are the ones they are drawn in, unless the page names

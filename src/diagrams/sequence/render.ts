@@ -4,7 +4,7 @@ import { esc, escText, labelSvg, num } from '../../svg/builder.js';
 import { ARROW, marker } from '../../svg/edges.js';
 import { ink } from '../../svg/ink.js';
 import { svgDocument } from '../../svg/root.js';
-import { FONT_MONO, ROUNDED, classNames, resolveStyle, rounded } from '../../svg/theme.js';
+import { FONT_MONO, ROUNDED, classNames, resolveStyle, rounded, validFontFamily } from '../../svg/theme.js';
 import { layoutLabel, type Label } from '../../text/label.js';
 import { Style, defaultMeasurer, type TextMeasurer } from '../../text/measurer.js';
 import type { RenderOptions, Rendered } from '../../types.js';
@@ -210,16 +210,28 @@ function trim(type: Head): number {
   return type === Head.Arrow ? ARROW - 1 : type === Head.Cross ? 4 : 0;
 }
 
+function fontSize(value: unknown): number | undefined {
+  return typeof value === 'number' && value > 0 && value <= 200 ? value : undefined;
+}
+
 export function renderSequence(db: SeqDb, config: Config, options: RenderOptions): Rendered {
   return tighten(options, (tight) => draw(db, config, options, tight));
 }
 
 function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean, hold = 0, byNeed = true): Rendered {
   const conf = (config.sequence ?? {}) as Config;
-  const size = options.fontSize ?? 16;
-  const small = Math.round(size * 0.875);
-  const tiny = Math.round(size * 0.75);
-  const measurer = options.measurer ?? defaultMeasurer(options.fontFamily, options.fontFamilyMono);
+  const size = fontSize(config.fontSize) ?? options.fontSize ?? 16;
+  const actorLabelSize = fontSize(conf.actorFontSize) ?? size;
+  const configuredMessageSize = fontSize(conf.messageFontSize);
+  const messageLabelSize = configuredMessageSize ?? Math.round(size * 0.875);
+  const noteLabelSize = fontSize(conf.noteFontSize) ?? Math.round(size * 0.875);
+  const markerSize = configuredMessageSize ?? Math.round(size * 0.75);
+  const regularFrameWeight = conf.messageFontWeight === 400 || conf.messageFontWeight === '400' || conf.messageFontWeight === 'normal';
+  const family = validFontFamily(config.fontFamily);
+  const familyAttr = family ? ` font-family="${esc(family)}"` : '';
+  const tabHeight = configuredMessageSize === undefined ? TAB_H : Math.max(TAB_H, Math.ceil(markerSize * 1.4) + 2);
+  const badgeHeight = configuredMessageSize === undefined ? BADGE_H : Math.max(BADGE_H, Math.ceil(markerSize * 1.4));
+  const measurer = options.measurer ?? defaultMeasurer(family ?? options.fontFamily, options.fontFamilyMono);
   const monospaced = Array.isArray(options.monospace) && options.monospace.includes('messages');
   const messageMeasurer: TextMeasurer = monospaced ? { width: (t, s, style) => measurer.width(t, s, style | Style.Mono) } : measurer;
   const icons = options.icons;
@@ -228,7 +240,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
   const rightAngles = conf.rightAngles === true;
   const actorMargin = Math.min(option(conf, 'actorMargin', 40), tight ? 8 : Infinity);
   const minW = Math.min(option(conf, 'width', 64), tight ? 48 : Infinity);
-  const minH = option(conf, 'height', Math.round(size * 1.5) + 20);
+  const minH = option(conf, 'height', Math.round(actorLabelSize * 1.5) + 20);
   const wrapW = Math.min(option(conf, 'width', 160), tight ? Math.max(32, ((options.maxWidth ?? 320) - 2 * pad) / Math.max(1, db.actors.size) - actorMargin - 24) : Infinity);
   // Mermaid's default of 35 corresponds to Pele's default gap. Other values move it by the difference.
   const msgGap = Math.max(4, 14 + option(conf, 'messageMargin', 35) - 35);
@@ -247,7 +259,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
     const label = layoutLabel(raw, false, by, fontSize, tight || wrap ? width : Infinity);
     return tight ? breakLabel(label, by, Math.max(120, width)) : label;
   };
-  const messageText = (raw: string, wrap: boolean, width = wrapW): Label => text(raw, small, wrap, width, messageMeasurer);
+  const messageText = (raw: string, wrap: boolean, width = wrapW): Label => text(raw, messageLabelSize, wrap, width, messageMeasurer);
 
   let used: Set<string | undefined> | undefined;
   if (conf.hideUnusedParticipants === true) {
@@ -264,7 +276,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
   for (const [id, actor] of db.actors) {
     if (used && !used.has(id)) continue;
     const kind = actorKind(actor.type);
-    const label = text(actor.description, size, actor.wrap);
+    const label = text(actor.description, actorLabelSize, actor.wrap);
     const created = db.createdActors.get(id);
     const destroyed = db.destroyedActors.get(id);
     let createAt = created === undefined ? -1 : nextLine[Math.min(created, count)];
@@ -297,7 +309,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
     if ((needs.get(key) ?? 0) < width) needs.set(key, width);
   };
   const badgeWidth = (i: number): number =>
-    numbering.shown[i] ? Math.max(BADGE_H, measurer.width(String(numbering.index[i]), tiny, 0) + 8) : 0;
+    numbering.shown[i] ? Math.max(badgeHeight, measurer.width(String(numbering.index[i]), markerSize, 0) + 8) : 0;
 
   const views = new Array<View | undefined>(count);
   const sized = new Array<Map<number, Label> | undefined>(count);
@@ -317,7 +329,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
     const b = m.to === undefined ? undefined : colOf.get(m.to);
     if (a === undefined || b === undefined || typeof m.message !== 'string') continue;
     if (m.type === LINETYPE.NOTE) {
-      const label = text(m.message, small, m.wrap);
+      const label = text(m.message, noteLabelSize, m.wrap);
       const w = label.width + 2 * notePad;
       if (m.placement === PLACEMENT.LEFTOF) need(a - 1, a, w + 2 * NOTE_GAP + ACT_W);
       else if (m.placement === PLACEMENT.RIGHTOF) need(a, a + 1, w + 2 * NOTE_GAP + ACT_W);
@@ -346,7 +358,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
     const box = cols[i].actor.box;
     const run = runs[runs.length - 1];
     if (box && run && run.box === box && run.last === i - 1) run.last = i;
-    else if (box) runs.push({ box, first: i, last: i, title: text(box.name, small, box.wrap), grow: 0 });
+    else if (box) runs.push({ box, first: i, last: i, title: text(box.name, messageLabelSize, box.wrap), grow: 0 });
   }
 
   const gaps = new Array<number>(Math.max(last, 0));
@@ -440,13 +452,13 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
         frames[i] = frame;
         if (frame.x0 > frame.x1) [frame.x0, frame.x1] = spanAll();
         if (frame.kind !== 'rect') {
-          frame.tabW = measurer.width(frame.kind, tiny, Style.Bold) + 14;
+          frame.tabW = measurer.width(frame.kind, markerSize, regularFrameWeight ? 0 : Style.Bold) + 14;
           // A block grows to the right to give its texts up to FRAME_TEXT of width before they wrap.
           for (let k = 0; k < frame.dividers.length; k++) {
             const raw = messages[frame.dividers[k]].message;
             const tab = k === 0 ? frame.tabW + 8 : 0;
             const room = frame.x1 - frame.x0 - 16 - tab;
-            const label = raw ? text(`[${raw as string}]`, small, true, Math.max(room, tight ? Math.min(FRAME_TEXT, wrapW) : FRAME_TEXT)) : NO_LABEL;
+            const label = raw ? text(`[${raw as string}]`, messageLabelSize, true, Math.max(room, tight ? Math.min(FRAME_TEXT, wrapW) : FRAME_TEXT)) : NO_LABEL;
             if (label.width > room) frame.x1 += label.width - room;
             if (k === 0) frame.title = label;
             else frame.dividerLabels.push(label);
@@ -470,7 +482,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
           else {
             const lo = Math.min(a.x, b.x) - noteOver;
             const hi = Math.max(a.x, b.x) + noteOver;
-            if (tight || m.wrap) view.label = text(m.message as string, small, true, Math.max(wrapW, hi - lo - 2 * notePad));
+            if (tight || m.wrap) view.label = text(m.message as string, noteLabelSize, true, Math.max(wrapW, hi - lo - 2 * notePad));
             view.w = Math.max(hi - lo, view.label.width + 2 * notePad);
             view.x = (lo + hi - view.w) / 2;
           }
@@ -655,15 +667,15 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
     return (
       `<g class="pele-node pele-actor pele-actor-${col.kind}${footer ? ' pele-actor-footer' : ''}${
         typeof cls === 'string' ? classNames(cls) : ''
-      }" data-id="${escText(col.id)}">` +
+      }" data-id="${escText(col.id)}"${actorLabelSize === size ? '' : ` font-size="${actorLabelSize}"`}>` +
       drawActor(col.kind, col.x, top, col.size, col.label, icons, isFigure(col.kind) ? inkOn(col.actor.box?.fill) : '') +
       '</g>'
     );
   };
   const badge = (i: number, cx: number, cy: number, w: number): string =>
-    `<g class="pele-sequence-number"><rect x="${num(cx - w / 2)}" y="${num(cy - BADGE_H / 2)}" width="${num(w)}" height="${BADGE_H}" rx="${
-      BADGE_H / 2
-    }" fill="var(--_l)" stroke="none"/><text x="${num(cx)}" y="${num(cy + tiny * 0.35)}" text-anchor="middle" font-size="${tiny}" fill="var(--_bg)" stroke="none">${esc(
+    `<g class="pele-sequence-number"><rect x="${num(cx - w / 2)}" y="${num(cy - badgeHeight / 2)}" width="${num(w)}" height="${badgeHeight}" rx="${
+      badgeHeight / 2
+    }" fill="var(--_l)" stroke="none"/><text x="${num(cx)}" y="${num(cy + markerSize * 0.35)}" text-anchor="middle" font-size="${markerSize}" fill="var(--_bg)" stroke="none">${esc(
       String(numbering.index[i])
     )}</text></g>`;
 
@@ -687,7 +699,7 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
         y = frame.top;
       } else {
         frame.top = y + 12;
-        y = frame.top + Math.max(TAB_H, frame.title.height + 2);
+        y = frame.top + Math.max(tabHeight, frame.title.height + 2);
       }
     } else if (frame) {
       stack.pop();
@@ -707,14 +719,14 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
             backed(label, frame.x0 + 8 + label.width / 2, dy + 2 + label.height / 2, true);
         }
         inner +=
-          `<rect x="${x}" y="${num(frame.top)}" width="${num(frame.tabW)}" height="${TAB_H}" fill="var(--_s)"${ROUNDED}/>` +
+          `<rect x="${x}" y="${num(frame.top)}" width="${num(frame.tabW)}" height="${tabHeight}" fill="var(--_s)"${ROUNDED}/>` +
           `<text class="pele-frame-kind" x="${num(frame.x0 + frame.tabW / 2)}" y="${num(
-            frame.top + TAB_H / 2 + tiny * 0.35
-          )}" text-anchor="middle" font-size="${tiny}" font-weight="var(--_hw)" fill="var(--_m)" stroke="none">${frame.kind}</text>` +
+            frame.top + tabHeight / 2 + markerSize * 0.35
+          )}" text-anchor="middle" font-size="${markerSize}" font-weight="${regularFrameWeight ? '400' : 'var(--_hw)'}" fill="var(--_m)" stroke="none">${frame.kind}</text>` +
           backed(
             frame.title,
             frame.x0 + frame.tabW + 8 + frame.title.width / 2,
-            frame.top + Math.max(TAB_H, frame.title.height) / 2,
+            frame.top + Math.max(tabHeight, frame.title.height) / 2,
             true
           );
         framesOut += `<g class="pele-frame pele-frame-${frame.kind}">${inner}</g>`;
@@ -919,19 +931,19 @@ function draw(db: SeqDb, config: Config, options: RenderOptions, tight: boolean,
     size,
     options,
     db,
-    `<g transform="translate(${num(pad - minX)},${num(pad - minY)})">` +
+    `<g transform="translate(${num(pad - minX)},${num(pad - minY)})"${familyAttr}>` +
       titleOut +
-      (boxesOut ? `<g class="pele-boxes" font-size="${small}">${boxesOut}</g>` : '') +
+      (boxesOut ? `<g class="pele-boxes" font-size="${messageLabelSize}">${boxesOut}</g>` : '') +
       (rectsOut.length > 0 ? `<g class="pele-rects" fill="var(--_a)">${rectsOut.reverse().join('')}</g>` : '') +
       (lifelines ? `<g class="pele-lifelines" fill="none" stroke="var(--_b)">${lifelines}</g>` : '') +
       (activationsOut.length > 0
         ? `<g class="pele-activations" fill="var(--_s)" stroke="var(--_b)">${activationsOut.reverse().join('')}</g>`
         : '') +
-      (framesOut ? `<g class="pele-frames" font-size="${small}" stroke="var(--_b)">${framesOut}</g>` : '') +
+      (framesOut ? `<g class="pele-frames" font-size="${messageLabelSize}" stroke="var(--_b)">${framesOut}</g>` : '') +
       (edgesOut ? `<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">${edgesOut}</g>` : '') +
       (crossesOut ? `<g class="pele-destroys" fill="none" stroke="var(--_l)" stroke-width="1.5" stroke-linecap="round">${crossesOut}</g>` : '') +
-      (labelsOut ? `<g class="pele-edge-labels" font-size="${small}"${monospaced ? ` font-family="${FONT_MONO}"` : ''}>${labelsOut}</g>` : '') +
-      (notesOut ? `<g class="pele-notes" font-size="${small}" fill="var(--_a)" stroke="var(--_b)">${notesOut}</g>` : '') +
+      (labelsOut ? `<g class="pele-edge-labels" font-size="${messageLabelSize}"${monospaced ? ` font-family="${FONT_MONO}"` : ''}>${labelsOut}</g>` : '') +
+      (notesOut ? `<g class="pele-notes" font-size="${noteLabelSize}" fill="var(--_a)" stroke="var(--_b)">${notesOut}</g>` : '') +
       (actorsOut ? `<g class="pele-nodes">${actorsOut}</g>` : '') +
       '</g>'
   );
