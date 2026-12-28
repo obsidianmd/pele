@@ -31,7 +31,7 @@ Pele supports every diagram type built into Mermaid 12.1.0. Browse the [examples
 | Architecture | `architecture-beta` |
 | C4 | `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment` |
 | Block | `block`, `block-beta` |
-| Agentflow | `agentflow-beta` |
+| Agentflow | `agentflow`, `agentflow-beta` |
 | Railroad | `railroad-beta`, `railroad-ebnf-beta`, `railroad-abnf-beta`, `railroad-peg-beta` |
 | Tree view | `treeView-beta` |
 | Cynefin | `cynefin-beta` |

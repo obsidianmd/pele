@@ -84,6 +84,18 @@ describe('agentflow rendering', () => {
     if (model.type === 'agentflow') expect([...model.nodes.keys()]).toEqual(['a', 'b']);
   });
 
+  it('accepts the plain agentflow keyword Mermaid 12.4 uses', () => {
+    for (const src of ['agentflow TB\n  a["Start"] --> b["End"]', 'agentflow\n  a --> b', 'agentflow; a --> b']) {
+      expect(detectType(src), src).toBe('agentflow');
+      expect(supports(src), src).toBe(true);
+      expect(render(src, options).type, src).toBe('agentflow');
+    }
+    expect(detectType('agentflow-foo TB\n  a --> b')).toBeNull();
+    // A node may still be named agentflow once the header is read.
+    const model = parse('agentflow-beta TB\n  agentflow --> b');
+    if (model.type === 'agentflow') expect([...model.nodes.keys()]).toEqual(['agentflow', 'b']);
+  });
+
   it('lays out along the declared direction', () => {
     const tall = render('agentflow-beta TB\n  a --> b --> c', options);
     const wide = render('agentflow-beta LR\n  a --> b --> c', options);
