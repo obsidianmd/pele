@@ -349,7 +349,7 @@ export function tokenize(src: string): Tokens {
         // can still be named `agentflow` in the body.
         const graph = kw('agentflow-beta')
           ? 14
-          : firstGraph && kw('agentflow') && (p + 9 >= n || isSpace(src.charCodeAt(p + 9)) || src.charCodeAt(p + 9) === 59)
+          : firstGraph && kw('agentflow') && (p + 9 >= n || ' \t\n\r;'.includes(src[p + 9]))
             ? 9
             : 0;
         if (graph > 0) {

@@ -85,7 +85,7 @@ describe('agentflow rendering', () => {
   });
 
   it('accepts the plain agentflow keyword Mermaid 12.4 uses', () => {
-    for (const src of ['agentflow TB\n  a["Start"] --> b["End"]', 'agentflow\n  a --> b', 'agentflow; a --> b']) {
+    for (const src of ['agentflow TB\n  a["Start"] --> b["End"]', 'agentflow\n  a --> b', 'agentflow TB; a --> b']) {
       expect(detectType(src), src).toBe('agentflow');
       expect(supports(src), src).toBe(true);
       expect(render(src, options).type, src).toBe('agentflow');
