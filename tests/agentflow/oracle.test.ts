@@ -49,6 +49,9 @@ const SEEDS = [
 const corpus = [...new Set([...loadCorpus('agentflow', /agentflow-beta/), ...fixtures, ...SEEDS, ...fromFlowchart])];
 
 function compare(src: string): void {
+  // Mermaid 12.4 also opens with plain `agentflow`; the vendored grammar is 12.1, which
+  // only knows `agentflow-beta`, so a plain header diverges from the oracle on purpose.
+  if (/^(?:\s|%%[^\n]*(?:\n|$))*agentflow(?=[ \t\n\r;]|$)/.test(src)) return;
   expect(peleTokens(src), `tokens of ${JSON.stringify(src)}`).toEqual(oracleTokens(src));
   const expected = oracleParse(src);
   const actual = peleParse(src);
