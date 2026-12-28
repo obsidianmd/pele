@@ -38,7 +38,7 @@ const DETECTORS = [
   ['flowchart', 'flowchart-elk', /^\s*flowchart-elk/],
   ['mindmap', 'mindmap', /^\s*mindmap/],
   ['architecture', 'architecture', /^\s*architecture/],
-  ['agentflow', 'agentflow', /^\s*agentflow-beta\b/],
+  ['agentflow', 'agentflow', /^\s*agentflow(?:-beta)?(?=\s|;|$)/],
   ['c4', 'c4', /^\s*(?:C4Context|C4Container|C4Component|C4Dynamic|C4Deployment)/],
   ['kanban', 'kanban', /^\s*kanban/],
   ['class', 'classDiagram', /^\s*classDiagram/],

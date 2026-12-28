@@ -345,12 +345,19 @@ export function tokenize(src: string): Tokens {
             return true;
           }
         }
-        if (kw('agentflow-beta')) {
+        // Mermaid 12.4 also opens with plain `agentflow`; only as the header, so a node
+        // can still be named `agentflow` in the body.
+        const graph = kw('agentflow-beta')
+          ? 14
+          : firstGraph && kw('agentflow') && (p + 9 >= n || ' \t\n\r;'.includes(src[p + 9]))
+            ? 9
+            : 0;
+        if (graph > 0) {
           if (firstGraph) {
             firstGraph = false;
             push(S.dir);
           }
-          emitFlat(T.GRAPH, p + 14);
+          emitFlat(T.GRAPH, p + graph);
           return true;
         }
         break;
