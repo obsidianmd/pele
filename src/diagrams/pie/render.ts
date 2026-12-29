@@ -72,13 +72,13 @@ function draw(model: PieModel, config: Config, options: RenderOptions, radius: n
   const title = layoutLabel(model.title, false, measurer, size, titleRoom(options), Style.Bold);
   const titleHeight = title.height > 0 ? title.height + 16 : 0;
 
-  // A slice too thin for its percentage gets the label outside the rim, which needs a margin.
-  const shares = entries.map(([, value]) => {
-    const share = sum > 0 ? value / sum : 0;
-    return share * 100 >= 1 && (share * 100).toFixed(0) !== '0' ? share : 0;
-  });
-  const narrow = shares.map((share) => {
-    if (share === 0 || share >= 0.5) return false;
+  // Every positive slice is drawn at its true size, so the wedges fill the circle;
+  // the one-percent cutoff only decides which slices get a percentage label. A slice
+  // too thin for its percentage gets the label outside the rim, which needs a margin.
+  const shares = entries.map(([, value]) => (sum > 0 ? value / sum : 0));
+  const labelled = shares.map((share) => share * 100 >= 1 && (share * 100).toFixed(0) !== '0');
+  const narrow = shares.map((share, index) => {
+    if (!labelled[index] || share >= 0.5) return false;
     const chord = 2 * radius * textPosition * Math.sin(share * Math.PI);
     return chord < measurer.width((share * 100).toFixed(0) + '%', small, 0) + 6;
   });
@@ -117,7 +117,9 @@ function draw(model: PieModel, config: Config, options: RenderOptions, radius: n
     slices += `<path class="pele-slice" data-id="${escText(label)}" d="${slice(angle, end, radius, inner)}" fill="${seriesColor(index)}"/>`;
     const mid = (angle + end) / 2;
     const text = (share * 100).toFixed(0) + '%';
-    if (narrow[index]) {
+    if (!labelled[index]) {
+      // Wedge only: a percentage label would crowd the chart (see `labelled`).
+    } else if (narrow[index]) {
       const width = measurer.width(text, small, 0);
       let at = mid;
       for (let step = 0; step < 360 && !clear(Math.sin(at) * rim, -Math.cos(at) * rim, width); step++) at += 2 / rim;

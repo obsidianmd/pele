@@ -31,10 +31,23 @@ describe('pie rendering', () => {
     expect(render('pie showData\n "A" : 42.96\n "B" : 50', options).svg).toContain('A [42.96]');
   });
 
-  it('leaves out slices under one percent but keeps them in the legend', () => {
+  it('draws slices under one percent without a percentage label, and keeps them in the legend', () => {
     const { svg } = render('pie\n "Big" : 1000\n "Tiny" : 1', options);
-    expect(svg.match(/class="pele-slice"/g)?.length).toBe(1);
+    expect(svg.match(/class="pele-slice"/g)?.length).toBe(2);
     expect(svg.match(/class="pele-legend-item"/g)?.length).toBe(2);
+    expect(svg).toContain('>100%<');
+    expect(svg).not.toContain('>0%<');
+  });
+
+  it('fills the circle when many slices fall below one percent', () => {
+    const rows = ['"Main" : 900', ...Array.from({ length: 20 }, (_, i) => `"Small ${i + 1}" : 5`)];
+    const { svg } = render(['pie showData', ...rows].join('\n'), options);
+    expect(svg.match(/class="pele-slice"/g)?.length).toBe(21);
+    expect(svg.match(/class="pele-legend-item"/g)?.length).toBe(21);
+    expect(svg).toContain('>90%<');
+    // The 0.5% slices are wedges only: no percentage labels for them.
+    expect(svg).not.toContain('>1%<');
+    expect(svg).not.toContain('>0%<');
   });
 
   it('draws a single full slice and an empty chart', () => {
