@@ -66,6 +66,28 @@ describe('canvasMeasurer', () => {
     expect(state.measured).toBe(1);
   });
 
+  it('measures on a document canvas where there is a document, and OffscreenCanvas without one', () => {
+    // Firefox resolves `system-ui` differently on an OffscreenCanvas (#164), so the
+    // document canvas, which resolves it as the page does, must win where it exists.
+    globals.OffscreenCanvas = class {
+      getContext() {
+        return { font: '', measureText: (text: string) => ({ width: text.length * 8 }) };
+      }
+    };
+    globals.document = {
+      createElement: () => ({
+        getContext: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 10 }) }),
+      }),
+    };
+    expect(canvasMeasurer('system-ui')!.width('abc', 16, 0)).toBe(30);
+    // A worker has no document, and a document canvas that gives no context
+    // falls back the same way.
+    delete globals.document;
+    expect(canvasMeasurer('system-ui')!.width('abc', 16, 0)).toBe(24);
+    globals.document = { createElement: () => ({ getContext: () => null }) };
+    expect(canvasMeasurer('system-ui')!.width('abc', 16, 0)).toBe(24);
+  });
+
   it('measures code in the monospace font a diagram is given', () => {
     const fonts = new Set<string>();
     globals.OffscreenCanvas = class {

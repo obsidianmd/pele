@@ -78,13 +78,21 @@ function context(): Context2D | null {
     OffscreenCanvas?: new (w: number, h: number) => { getContext(type: '2d'): Context2D | null };
     document?: { createElement(tag: 'canvas'): { getContext(type: '2d'): Context2D | null } };
   };
+  // A document canvas first: Firefox's OffscreenCanvas resolves `system-ui` and
+  // `-apple-system` to a different face from the one the page draws in, so labels
+  // measured there come out narrower than they draw (#164). OffscreenCanvas is
+  // the fallback for workers, which have no document.
   try {
-    if (g.OffscreenCanvas) return new g.OffscreenCanvas(1, 1).getContext('2d');
-    if (g.document) return g.document.createElement('canvas').getContext('2d');
+    const ctx = g.document?.createElement('canvas').getContext('2d');
+    if (ctx) return ctx;
+  } catch {
+    // No usable document canvas; fall through to OffscreenCanvas.
+  }
+  try {
+    return g.OffscreenCanvas ? new g.OffscreenCanvas(1, 1).getContext('2d') : null;
   } catch {
     return null;
   }
-  return null;
 }
 
 const MAX_CACHED = 20000;
